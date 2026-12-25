@@ -1,0 +1,246 @@
+import std.random
+import std.fs
+
+pub enum Verdict { Pass, Discard, Fail(String, String) }
+pub enum Stop { Passed, TooManyDiscards, Unstable, Exhausted, Budget }
+pub struct Config {
+  pub seed: Int,
+  pub trials: Int = 100,
+  pub size: Int = 16,
+  pub discards: Int = 100,
+  pub budget: Int = 500,
+}
+
+pub struct Strategy[T] {
+  pub version: String,
+  generate: fn(random.Rng, Int) -> (T, random.Rng),
+  shrink: fn(T) -> Array[T],
+  accepts: fn(T) -> Bool,
+}
+
+pub struct Report[T] {
+  pub config: Config,
+  pub version: String,
+  pub trial: Int,
+  pub discarded: Int,
+  pub original: Option[T],
+  pub minimal: Option[T],
+  pub verdict: Verdict,
+  pub path: Array[T],
+  pub evaluations: Int,
+  pub stop: Stop,
+}
+
+pub fn strategy[T](version: String, generate: fn(random.Rng, Int) -> (T, random.Rng), shrink: fn(T) -> Array[T]) -> Strategy[T] {
+  Strategy { version, generate, shrink, accepts: fn(x: T) { true } }
+}
+
+pub fn filter[T](s: Strategy[T], version: String, predicate: fn(T) -> Bool) -> Strategy[T] {
+  Strategy { version: s.version + "/" + version, generate: s.generate, shrink: s.shrink,
+    accepts: fn(x: T) { (s.accepts)(x) && predicate(x) }
+  }
+}
+
+pub fn smaller(x: Int) -> Array[Int] {
+  if x == 0 {
+    return []
+  }
+  let mut out = [0]
+  let mut n = x / 2
+  while n != 0 {
+    out = out.push(n)
+    n = n / 2
+  }
+  let mut ordered = [0]
+  for i in 1..<out.len() { ordered = ordered.push(out[out.len() - i]) }
+  // Also approach the current value from below to find threshold failures.
+  for i in 1..<out.len() {
+    let near = x - out[i]
+    if near != out[i] { ordered = ordered.push(near) }
+  }
+  ordered
+}
+
+fn draw(r: random.Rng, size: Int) -> (Int, random.Rng) {
+  r.next_int(-size, size + 1).unwrap()
+}
+
+pub fn integers() -> Strategy[Int] { strategy("int/1", draw, smaller) }
+
+fn draw_array(r: random.Rng, size: Int) -> (Array[Int], random.Rng) {
+  let (n, next) = r.next_int(0, size + 1).unwrap()
+  let mut state = next
+  let mut xs: Array[Int] = []
+  for i in 0..<n {
+    let (v, after) = draw(state, size)
+    state = after
+    xs = xs.push(v)
+  }
+  (xs, state)
+}
+
+pub fn simplify(xs: Array[Int]) -> Array[Array[Int]] {
+  let mut out: Array[Array[Int]] = []
+  let mut width = xs.len()
+  while width > 0 {
+    for start in 0..<(xs.len() - width + 1) {
+      let mut ys: Array[Int] = []
+      for i in 0..<xs.len() {
+        if i < start || i >= start + width { ys = ys.push(xs[i]) }
+      }
+      out = out.push(ys)
+    }
+    width = width / 2
+  }
+  for i in 0..<xs.len() {
+    for v in smaller(xs[i]) {
+      let mut ys = xs
+      ys[i] = v
+      out = out.push(ys)
+    }
+  }
+  let mut seen: Array[Int] = []
+  for x in xs {
+    if seen.contains(x) { continue }
+    seen = seen.push(x)
+    let mut count = 0
+    for y in xs { if x == y { count += 1 } }
+    if count > 1 {
+      for v in smaller(x) {
+        out = out.push(xs.iter().map(fn(y: Int) { if y == x { v } else { y } }).collect())
+      }
+    }
+  }
+  out
+}
+
+pub fn arrays() -> Strategy[Array[Int]] { strategy("array/1", draw_array, simplify) }
+
+pub fn pair[A, B](a: Strategy[A], b: Strategy[B]) -> Strategy[(A, B)] {
+  let gen = fn(r: random.Rng, size: Int) {
+    let (x, next) = (a.generate)(r, size)
+    let (y, after) = (b.generate)(next, size)
+    ((x, y), after)
+  }
+  let shrink = fn(p: (A, B)) {
+    let mut out: Array[(A, B)] = []
+    for x in (a.shrink)(p.0) { out = out.push((x, p.1)) }
+    for y in (b.shrink)(p.1) { out = out.push((p.0, y)) }
+    out
+  }
+  filter(strategy("pair/1(" + a.version + "," + b.version + ")", gen, shrink), "valid", fn(p: (A, B)) { (a.accepts)(p.0) && (b.accepts)(p.1) })
+}
+
+pub fn optional[T](s: Strategy[T]) -> Strategy[Option[T]] {
+  let gen = fn(r: random.Rng, size: Int) -> (Option[T], random.Rng) {
+    let (some, next) = r.next_bool()
+    if !some {
+      return (None, next)
+    }
+    let (x, after) = (s.generate)(next, size)
+    (Some(x), after)
+  }
+  let shrink = fn(v: Option[T]) -> Array[Option[T]] {
+    match v {
+      None => [],
+      Some(x) => {
+        let mut out: Array[Option[T]] = [None]
+        for y in (s.shrink)(x) { out = out.push(Some(y)) }
+        out
+      },
+    }
+  }
+  filter(strategy("option/1(" + s.version + ")", gen, shrink), "valid", fn(v: Option[T]) {
+    match v { None => true, Some(x) => (s.accepts)(x) }
+  })
+}
+
+fn validate(c: Config) -> Result[Unit, String] {
+  if c.trials <= 0 || c.size < 0 || c.size > 128 || c.discards < 0 || c.budget < 0 {
+    return Err("invalid config (size must be 0..128)")
+  }
+  Ok(())
+}
+
+fn same_kind(a: Verdict, b: Verdict) -> Bool {
+  match (a, b) { (Fail(k, _), Fail(other, _)) => k == other, _ => false }
+}
+
+pub fn check[T](s: Strategy[T], c: Config, prop: fn(T) -> Verdict) -> Result[Report[T], String] {
+  validate(c)?
+  let mut state = random.rng(c.seed)
+  let mut trial = 0
+  let mut discarded = 0
+  let mut evaluations = 0
+  let mut path: Array[T] = []
+  let mut verdict = Pass
+  let mut stop = Passed
+  while trial - discarded < c.trials {
+    trial += 1
+    let (x, next) = (s.generate)(state, c.size)
+    state = next
+    verdict = if (s.accepts)(x) { prop(x) } else { Discard }
+    if verdict == Pass { continue }
+    if verdict == Discard {
+      discarded += 1
+      if discarded > c.discards {
+        stop = TooManyDiscards
+        break
+      }
+      continue
+    }
+    path = path.push(x)
+    if prop(x) != verdict {
+      stop = Unstable
+      break
+    }
+    stop = Budget
+    while evaluations < c.budget {
+      let mut changed = false
+      for y in (s.shrink)(path[path.len() - 1]) {
+        if !(s.accepts)(y) { continue }
+        evaluations += 1
+        let result = prop(y)
+        if same_kind(verdict, result) {
+          path = path.push(y)
+          verdict = result
+          changed = true
+          break
+        }
+        if evaluations == c.budget { break }
+      }
+      if !changed {
+        if evaluations < c.budget { stop = Exhausted }
+        break
+      }
+    }
+    break
+  }
+  Ok(Report { config: c, version: s.version, trial, discarded, original: path.get(0),
+    minimal: path.get(path.len() - 1), verdict, path, evaluations, stop
+  })
+}
+
+pub fn replay[T](s: Strategy[T], report: Report[T]) -> Result[T, String] {
+  if s.version != report.version || report.trial < 1 {
+    return Err("incompatible replay")
+  }
+  validate(report.config)?
+  let mut state = random.rng(report.config.seed)
+  for i in 1..<report.trial { state = (s.generate)(state, report.config.size).1 }
+  Ok((s.generate)(state, report.config.size).0)
+}
+
+pub fn message[T](r: Report[T]) -> String {
+  let detail = match r.verdict { Fail(k, d) => k + ": " + d, Pass => "passed", Discard => "discard limit" }
+  let reason = match r.stop { Passed => "pass", TooManyDiscards => "discard", Unstable => "unstable", Exhausted => "exhausted", Budget => "budget" }
+  detail + " (" + reason + ") " + r.version + " seed=" + r.config.seed.to_string() + " trial=" + r.trial.to_string() + " shrinks=" + r.evaluations.to_string()
+}
+
+pub async fn save[T: Codec](path: String, value: T) -> Result[Unit, String] effects { Async, FileSystem } {
+  await fs.write_text(path, Json.encode(value)?)
+}
+
+pub async fn load[T: Codec](path: String) -> Result[T, String] effects { Async, FileSystem } {
+  Json.decode(await fs.read_text(path)?)
+}

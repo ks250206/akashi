@@ -1,0 +1,9 @@
+import akashi as a
+
+@test fn double_reverse() {
+  let config = a.Config { seed: 7, trials: 100, .. }
+  let result = a.check(a.arrays(), config, fn(xs: Array[Int]) {
+    if xs.reverse().reverse() == xs { a.Pass } else { a.Fail("reverse", "order changed") }
+  }).unwrap()
+  assert result.stop == a.Passed
+}

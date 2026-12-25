@@ -1,0 +1,20 @@
+import akashi as a
+import std.fs
+
+fn property(xs: Array[Int]) -> a.Verdict {
+  let mut unique: Array[Int] = []
+  for x in xs { if !unique.contains(x) { unique = unique.push(x) } }
+  if unique.len() == xs.len() { a.Pass } else { a.Fail("length", "duplicate lost") }
+}
+
+async fn main() -> Result[Unit, String] effects { Async, FileSystem, Console } {
+  if !await fs.exists("example.json")? {
+    let r = a.check(a.arrays(), a.Config { seed: 7, .. }, property)?
+    println(a.message(r))
+    (await a.save("example.json", r.minimal.ok_or("expected a counterexample")?))?
+  }
+  let xs: Array[Int] = await a.load("example.json")?
+  assert property(xs) == a.Fail("length", "duplicate lost")
+  println(xs)
+  Ok(())
+}
