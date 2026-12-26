@@ -1,0 +1,68 @@
+import akashi as a
+import std.random
+
+fn duplicate(xs: Array[Int]) -> a.Verdict {
+  let mut seen: Array[Int] = []
+  for x in xs {
+    if seen.contains(x) {
+      return a.Fail("length", x.to_string())
+    }
+    seen = seen.push(x)
+  }
+  a.Pass
+}
+
+@test fn shrink() {
+  let s = a.strategy("example", fn(r: random.Rng, n: Int) { ([8, 3, 8, 4], r) }, a.simplify)
+  let c = a.Config { seed: 42, .. }
+  let report = a.check(s, c, duplicate).unwrap()
+  assert report.minimal == Some([0, 0])
+  assert report.path.contains([8, 8])
+  assert a.replay(s, report).unwrap() == [8, 3, 8, 4]
+  assert a.replay(a.arrays(), report).is_err()
+  let zero = a.check(s, a.Config { seed: 42, budget: 0, .. }, duplicate).unwrap()
+  assert zero.stop == a.Budget && zero.minimal == zero.original
+  assert a.simplify([]).is_empty()
+  assert a.smaller(-9223372036854775807 - 1)[0] == 0
+}
+
+@test fn deterministic() {
+  let s = a.arrays()
+  let c = a.Config { seed: 7, .. }
+  let x = a.check(s, c, duplicate).unwrap()
+  let y = a.check(s, c, duplicate).unwrap()
+  assert x.path == y.path && x.minimal == Some([0, 0])
+  assert Some(a.replay(s, x).unwrap()) == x.original
+  assert a.message(x).contains("seed=7")
+}
+
+@test fn limits() {
+  let s = a.filter(a.integers(), "positive", fn(x: Int) { x > 0 })
+  let c = a.Config { seed: 17, discards: 10, .. }
+  let r = a.check(s, c, fn(x: Int) { a.Fail("positive", "") }).unwrap()
+  assert r.minimal == Some(1)
+  let p = a.pair(a.integers(), a.optional(a.integers()))
+  let d = a.check(p, c, fn(x: (Int, Option[Int])) { a.Discard }).unwrap()
+  assert d.stop == a.TooManyDiscards && d.trial == 11
+  assert a.check(a.integers(), c, fn(x: Int) { a.Pass }).unwrap().stop == a.Passed
+  let fixed = a.strategy("fixed", fn(r: random.Rng, n: Int) { (9, r) }, a.smaller)
+  let f = a.check(fixed, c, fn(x: Int) { if x < 2 { a.Fail("other", "") } else { a.Fail("target", "") } }).unwrap()
+  assert f.minimal == Some(2)
+}
+
+enum Operation { Put(Int), Reset }
+
+@test fn custom_strategy() {
+  let s = a.strategy("op/1", fn(r: random.Rng, n: Int) {
+    let (x, next) = r.next_int(2, 9).unwrap()
+    (Put(x), next)
+  }, fn(op: Operation) {
+    match op { Reset => [], Put(x) => if x == 0 { [Reset] } else { [Reset, Put(0)] } }
+  })
+  let report = a.check(s, a.Config { seed: 9, budget: 1, .. }, fn(op: Operation) {
+    match op { Reset => a.Pass, Put(x) => a.Fail("put", x.to_string()) }
+  }).unwrap()
+  assert report.evaluations == 1 && report.stop == a.Budget
+  assert report.original == report.minimal
+  assert a.check(s, a.Config { seed: 0, size: -1, .. }, fn(op: Operation) { a.Pass }).is_err()
+}
