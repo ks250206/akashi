@@ -68,3 +68,49 @@ async fn positive(x: Int) -> a.Verdict effects { Async } {
   let f = a.floats32(-1.0, 1.0).unwrap()
   assert a.examples(f, c).unwrap().len() == 100
 }
+
+@test fn branches_and_depth() {
+  let c = a.Config { seed: 31, trials: 1, .. }
+  let tree = a.recursive(a.just(0, "leaf"), 16, fn(s: a.Strategy[Int]) {
+    a.map(a.pair(s, s), "tree", fn(x: (Int, Int)) { 1 + x.0 + x.1 })
+  }).unwrap()
+  assert tree.version.len() < 2048
+  let fail = fn(x: Int) { a.Fail("always", "") }
+  assert a.check(tree, c, fail).unwrap().minimal == Some(0)
+  let branches = a.frequency([0.0, 1.0, 1000000.0], [a.just(-1, "off"), a.just(0, "a"), a.just(9, "b")]).unwrap()
+  let r = a.check(branches, a.Config { seed: 31, budget: 1, .. }, fail).unwrap()
+  assert r.original == Some(9) && r.minimal == Some(0) && r.stop == a.Exhausted
+  let ok = a.check(branches, c, fn(x: Int) { a.Pass }).unwrap()
+  assert a.replay(branches, ok).is_err()
+}
+
+@test fn narrow_floats() {
+  let c = a.Config { seed: 9, .. }
+  let fail = fn(x: F64) { a.Fail("always", "") }
+  assert a.check(a.floats(10.5, 10.9).unwrap(), c, fail).unwrap().minimal == Some(10.5)
+  let neg = a.check(a.floats(-10.9, -10.5).unwrap(), c, fail).unwrap().minimal.unwrap()
+  assert neg < -10.5 && neg > -10.500001
+  assert a.floats32(1.00000001, 1.00000002).is_err()
+  let f = a.check(a.floats32(10.5, 10.9).unwrap(), c, fn(x: F32) { a.Fail("always", "") }).unwrap()
+  assert f.minimal.unwrap().to_f64() == 10.5
+  assert a.examples(a.floats32(1.00000001, 1.00000013).unwrap(), c).unwrap().len() == 100
+}
+
+@test fn coverage_and_initial_state() {
+  let counts: Map[String, Int] = Map.new()
+  assert a.coverage(counts.insert("x", 7).insert("y", 93), "x", 0.07).is_ok()
+  assert a.coverage(counts.insert("x", -1), "x", 0.0).is_err()
+  assert a.coverage(counts.insert("x", 1).insert("y", Int.MAX), "x", 0.0).is_err()
+  let xs = a.just([0, 1], "ops")
+  let step = fn(n: Int, x: Int) -> Result[Int, a.Verdict] { if x == 0 { Err(a.Pass) } else { Ok(x) } }
+  let inv = fn(n: Int) { if n == 0 { a.Pass } else { a.Fail("state", n.to_string()) } }
+  let c = a.Config { seed: 2, .. }
+  assert a.stateful(xs, c, 2, step, inv).unwrap().verdict == a.Fail("state", "2")
+  assert a.stateful(xs, c, 0, step, inv).unwrap().verdict == a.Fail("state", "1")
+}
+
+@test async fn async_budget_boundary() effects { Async } {
+  let c = a.Config { seed: 1, budget: 0, .. }
+  let r = (await a.check_async(a.just(3, "x"), c, positive)).unwrap()
+  assert r.stop == a.Exhausted
+}

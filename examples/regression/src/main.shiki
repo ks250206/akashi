@@ -18,5 +18,9 @@ async fn main() -> Result[Unit, String] effects { Async, FileSystem, Console } {
   println(xs)
   let report = await a.regression("cases.json", a.arrays(), a.Config { seed: 7, .. }, property)?
   assert report.minimal == Some([0, 0])
+  let second = await a.regression("cases.json", a.just([1, 1], "second"), a.Config { seed: 1, .. }, fn(v: Array[Int]) { if v == [1, 1] { a.Fail("second", "") } else { a.Pass } })?
+  assert second.minimal == Some([1, 1])
+  let saved: Array[Array[Int]] = await a.load("cases.json")?
+  assert saved == [[0, 0], [1, 1]]
   Ok(())
 }

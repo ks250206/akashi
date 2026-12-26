@@ -57,7 +57,7 @@ enum Operation { Put(Int), Reset }
     let (x, next) = r.next_int(2, 9).unwrap()
     (Put(x), next)
   }, fn(op: Operation) {
-    match op { Reset => [], Put(x) => [Reset, Put(0)] }
+    match op { Reset => [], Put(x) => if x == 0 { [Reset] } else { [Reset, Put(0)] } }
   })
   let report = a.check(s, a.Config { seed: 9, budget: 1, .. }, fn(op: Operation) {
     match op { Reset => a.Pass, Put(x) => a.Fail("put", x.to_string()) }

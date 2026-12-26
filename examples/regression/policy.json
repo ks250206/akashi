@@ -1,1 +1,1 @@
-{"files":{"root":".","allow":["read","create"]}}
+{"files":{"root":".","allow":["read","create","modify"]}}

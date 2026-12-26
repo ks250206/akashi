@@ -76,3 +76,10 @@ let inputs = a.examples(users, config).unwrap()
 - check_async は非同期の判定関数を直列実行します。失敗時には再評価と縮小で同じ処理が繰り返されるため、入力ごとに状態を初期化してください。
 - regression は保存済みの具体値を先に判定し、失敗がなければ通常の生成に進みます。新しい安定した反例だけを JSON 配列に追記します。既存ファイルを更新するには modify 権限が必要です。1ファイルを複数プロセスで同時に更新しないでください。
 - [回帰例](examples/regression/src/main.shiki) は example.json と cases.json を作成します。Linux 上で Interpreter と Native を確認しました。
+
+### 縮小と再現性
+
+- frequency と one_of は重みが正の先行候補を先に試します。recursive は各階層を一度だけ版名に含めます。枝の順番を単純なものから並べてください。
+- arrays は同じ整数を一括で縮小します。array_of は要素の等価性を仮定せず、区間削除と各要素の縮小を行います。
+- stateful は初期状態も検査します。Err(Pass) は状態を変えずに次の操作に進みます。候補を調べ尽くした場合は予算の最終回でも Exhausted になります。
+- 保存済みケースで失敗すると1回再確認します。再現しない場合は Unstable です。保存済みの値は Report.original から取得できます。例ではファイルの追記用に modify も許可しています。
