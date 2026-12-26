@@ -46,3 +46,33 @@ shiki run --policy policy.json
 `integers()` は −size から size、`arrays()` は長さ0から size の整数配列を生成します。size は0〜128、既定は16です。`pair`、`optional` で合成でき、`filter` の条件は縮小にも適用します。`strategy(version,generate,shrink)` で独自型を扱えます。generate は乱数状態と size から値と次の状態を、shrink は単純な候補の配列を返します。予算は判定回数に適用し、候補の構築コストは含みません。
 
 [設計書](DESIGN.md) · [列挙型の例とテスト](tests/core.shiki)
+
+## 0.2 の生成器と合成
+
+| 操作 | 挙動 |
+|---|---|
+| booleans, int_range, floats, floats32 | 数値範囲は下限を含み上限を含みません。float_edges は ±0、有限の極値、無限大、NaN を含みます |
+| string, text_from | 最短・最長の文字数を指定します。text_from は指定した文字集合から選びます |
+| array_of, sets, dictionaries | 任意型の配列、集合、辞書を生成します。集合・辞書の上限は重複を除く前の要素数です。辞書は同じキーの最後の値を採用します |
+| pair, optional, results | タプル、Option、Result を生成します |
+| just, sampled_from, one_of, frequency | 定数、候補値、戦略の選択、重み付き選択に対応します |
+| map, flat_map, filter, such_that | 値の変換、入力に依存する戦略、条件による絞り込みを行います |
+| recursive | 指定した深さまで戦略を拡張します。各段階で基底戦略も選べます |
+
+型変換でも元の縮小候補をたどれます。flat_map は外側の入力を固定して内側を縮小します。変換関数と定数には再現時の識別用に版名を渡してください。実行可能な組合せは [generators.shiki](tests/generators.shiki) を参照してください。
+
+~~~shiki
+let names = a.string(1, 20).unwrap()
+let ages = a.int_range(0, 121).unwrap()
+let users = a.pair(names, ages)
+let config = a.Config { seed: 42, trials: 50, .. }
+let inputs = a.examples(users, config).unwrap()
+~~~
+
+## 0.2 のテスト実行
+
+- examples は有効な値だけを返します。distribution は分類ごとの件数を集計し、coverage は最小割合を 0〜1 で検査します。
+- stateful は操作列の候補ごとに初期状態から再開します。step の Err(Discard) で前提条件外の列を除きます。各操作直後に不変条件を検査します。
+- check_async は非同期の判定関数を直列実行します。失敗時には再評価と縮小で同じ処理が繰り返されるため、入力ごとに状態を初期化してください。
+- regression は保存済みの具体値を先に判定し、失敗がなければ通常の生成に進みます。新しい安定した反例だけを JSON 配列に追記します。既存ファイルを更新するには modify 権限が必要です。1ファイルを複数プロセスで同時に更新しないでください。
+- [回帰例](examples/regression/src/main.shiki) は example.json と cases.json を作成します。Linux 上で Interpreter と Native を確認しました。

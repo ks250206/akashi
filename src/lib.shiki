@@ -11,13 +11,6 @@ pub struct Config {
   pub budget: Int = 500,
 }
 
-pub struct Strategy[T] {
-  pub version: String,
-  generate: fn(random.Rng, Int) -> (T, random.Rng),
-  shrink: fn(T) -> Array[T],
-  accepts: fn(T) -> Bool,
-}
-
 pub struct Report[T] {
   pub config: Config,
   pub version: String,
@@ -29,16 +22,6 @@ pub struct Report[T] {
   pub path: Array[T],
   pub evaluations: Int,
   pub stop: Stop,
-}
-
-pub fn strategy[T](version: String, generate: fn(random.Rng, Int) -> (T, random.Rng), shrink: fn(T) -> Array[T]) -> Strategy[T] {
-  Strategy { version, generate, shrink, accepts: fn(x: T) { true } }
-}
-
-pub fn filter[T](s: Strategy[T], version: String, predicate: fn(T) -> Bool) -> Strategy[T] {
-  Strategy { version: s.version + "/" + version, generate: s.generate, shrink: s.shrink,
-    accepts: fn(x: T) { (s.accepts)(x) && predicate(x) }
-  }
 }
 
 pub fn smaller(x: Int) -> Array[Int] {
@@ -66,18 +49,6 @@ fn draw(r: random.Rng, size: Int) -> (Int, random.Rng) {
 }
 
 pub fn integers() -> Strategy[Int] { strategy("int/1", draw, smaller) }
-
-fn draw_array(r: random.Rng, size: Int) -> (Array[Int], random.Rng) {
-  let (n, next) = r.next_int(0, size + 1).unwrap()
-  let mut state = next
-  let mut xs: Array[Int] = []
-  for i in 0..<n {
-    let (v, after) = draw(state, size)
-    state = after
-    xs = xs.push(v)
-  }
-  (xs, state)
-}
 
 pub fn simplify(xs: Array[Int]) -> Array[Array[Int]] {
   let mut out: Array[Array[Int]] = []
@@ -114,47 +85,297 @@ pub fn simplify(xs: Array[Int]) -> Array[Array[Int]] {
   out
 }
 
-pub fn arrays() -> Strategy[Array[Int]] { strategy("array/1", draw_array, simplify) }
-
-pub fn pair[A, B](a: Strategy[A], b: Strategy[B]) -> Strategy[(A, B)] {
-  let gen = fn(r: random.Rng, size: Int) {
-    let (x, next) = (a.generate)(r, size)
-    let (y, after) = (b.generate)(next, size)
-    ((x, y), after)
-  }
-  let shrink = fn(p: (A, B)) {
-    let mut out: Array[(A, B)] = []
-    for x in (a.shrink)(p.0) { out = out.push((x, p.1)) }
-    for y in (b.shrink)(p.1) { out = out.push((p.0, y)) }
-    out
-  }
-  filter(strategy("pair/1(" + a.version + "," + b.version + ")", gen, shrink), "valid", fn(p: (A, B)) { (a.accepts)(p.0) && (b.accepts)(p.1) })
+// A draw retains the original shrink choices even after a non-invertible map.
+// Only the requested child is materialized by the runner.
+struct Sample[T] {
+  value: Option[T],
+  count: Int,
+  child: fn(Int) -> Sample[T],
 }
 
-pub fn optional[T](s: Strategy[T]) -> Strategy[Option[T]] {
-  let gen = fn(r: random.Rng, size: Int) -> (Option[T], random.Rng) {
-    let (some, next) = r.next_bool()
-    if !some {
-      return (None, next)
-    }
-    let (x, after) = (s.generate)(next, size)
-    (Some(x), after)
+pub struct Strategy[T] {
+  pub version: String,
+  generate: fn(random.Rng, Int) -> (Sample[T], random.Rng),
+}
+
+fn rejected[T]() -> Sample[T] {
+  Sample { value: None, count: 0, child: fn(i: Int) -> Sample[T] { rejected() } }
+}
+
+fn leaf[T](x: T) -> Sample[T] {
+  Sample { value: Some(x), count: 0, child: fn(i: Int) { leaf(x) } }
+}
+
+fn node[T](x: T, shrink: fn(T) -> Array[T]) -> Sample[T] {
+  let children = shrink(x)
+  Sample { value: Some(x), count: children.len(), child: fn(i: Int) { node(children[i], shrink) } }
+}
+
+pub fn strategy[T](version: String, generate: fn(random.Rng, Int) -> (T, random.Rng), shrink: fn(T) -> Array[T]) -> Strategy[T] {
+  Strategy { version, generate: fn(r: random.Rng, n: Int) {
+    let (x, next) = generate(r, n)
+    (node(x, shrink), next)
   }
-  let shrink = fn(v: Option[T]) -> Array[Option[T]] {
-    match v {
-      None => [],
-      Some(x) => {
-        let mut out: Array[Option[T]] = [None]
-        for y in (s.shrink)(x) { out = out.push(Some(y)) }
-        out
-      },
-    }
   }
-  filter(strategy("option/1(" + s.version + ")", gen, shrink), "valid", fn(v: Option[T]) {
-    match v { None => true, Some(x) => (s.accepts)(x) }
+}
+
+fn restrict[T](x: Sample[T], p: fn(T) -> Bool) -> Sample[T] {
+  if x.value.is_none() || !p(x.value.unwrap()) {
+    return rejected()
+  }
+  Sample { value: x.value, count: x.count, child: fn(i: Int) { restrict((x.child)(i), p) } }
+}
+
+pub fn filter[T](s: Strategy[T], version: String, predicate: fn(T) -> Bool) -> Strategy[T] {
+  Strategy { version: s.version + "/" + version, generate: fn(r: random.Rng, n: Int) {
+    let (x, next) = (s.generate)(r, n)
+    (restrict(x, predicate), next)
+  }
+  }
+}
+
+fn mapped[A, B](x: Sample[A], f: fn(A) -> B) -> Sample[B] {
+  if x.value.is_none() {
+    return rejected()
+  }
+  Sample { value: Some(f(x.value.unwrap())), count: x.count, child: fn(i: Int) { mapped((x.child)(i), f) } }
+}
+
+pub fn map[A, B](s: Strategy[A], version: String, f: fn(A) -> B) -> Strategy[B] {
+  Strategy { version: s.version + "/map:" + version, generate: fn(r: random.Rng, n: Int) {
+    let (x, next) = (s.generate)(r, n)
+    (mapped(x, f), next)
+  }
+  }
+}
+
+// Keep the outer draw fixed when shrinking a dependent value.
+pub fn flat_map[A, B](s: Strategy[A], version: String, f: fn(A) -> Strategy[B]) -> Strategy[B] {
+  Strategy { version: s.version + "/bind:" + version, generate: fn(r: random.Rng, n: Int) -> (Sample[B], random.Rng) {
+    let (x, next) = (s.generate)(r, n)
+    if x.value.is_none() {
+      return (rejected(), next)
+    }
+    let inner = f(x.value.unwrap())
+    let (y, after) = (inner.generate)(next, n)
+    (y, after)
+  }
+  }
+}
+
+pub fn just[T](value: T, version: String) -> Strategy[T] {
+  Strategy { version: "constant/" + version, generate: fn(r: random.Rng, n: Int) { (leaf(value), r) } }
+}
+
+pub fn booleans() -> Strategy[Bool] {
+  strategy("bool/1", fn(r: random.Rng, n: Int) { r.next_bool() }, fn(b: Bool) -> Array[Bool] { if b { [false] } else { [] } })
+}
+
+pub fn int_range(low: Int, high: Int) -> Result[Strategy[Int], String] {
+  if low >= high || random.rng(0).next_int(low, high).is_err() {
+    return Err("invalid half-open range")
+  }
+  let target = if low > 0 { low } else if high <= 0 { high - 1 } else { 0 }
+  Ok(strategy("int/1/" + low.to_string() + "/" + high.to_string(),
+    fn(r: random.Rng, n: Int) { r.next_int(low, high).unwrap() },
+    fn(x: Int) { smaller(x - target).iter().map(fn(k: Int) { k + target }).collect() }))
+}
+
+pub fn sampled_from[T](xs: Array[T], version: String) -> Result[Strategy[T], String] {
+  Ok(map(int_range(0, xs.len())?, version, fn(i: Int) { xs[i] }))
+}
+
+pub fn frequency[T](weights: Array[F64], choices: Array[Strategy[T]]) -> Result[Strategy[T], String] {
+  if weights.len() != choices.len() || random.rng(0).next_weighted_index(weights).is_err() {
+    return Err("invalid weights or choices")
+  }
+  let mut name = "frequency/1"
+  for i in 0..<weights.len() { name += "/" + weights[i].to_string() + ":" + choices[i].version }
+  Ok(Strategy { version: name, generate: fn(r: random.Rng, n: Int) {
+    let (i, next) = r.next_weighted_index(weights).unwrap()
+    (choices[i].generate)(next, n)
+  }
   })
 }
 
+pub fn one_of[T](choices: Array[Strategy[T]]) -> Result[Strategy[T], String] {
+  frequency(choices.iter().map(fn(s: Strategy[T]) { 1.0 }).collect(), choices)
+}
+
+pub fn floats(low: F64, high: F64) -> Result[Strategy[F64], String] {
+  if !low.is_finite() || !high.is_finite() || low >= high || random.rng(0).next_range(low, high).is_err() {
+    return Err("invalid float bounds")
+  }
+  Ok(strategy("float/1/" + low.to_string() + "/" + high.to_string(), fn(r: random.Rng, n: Int) { r.next_range(low, high).unwrap() },
+    fn(x: F64) {
+      let mut out: Array[F64] = []
+      for v in [0.0, x.trunc(), x / 2.0] {
+        if v >= low && v < high && v.abs() < x.abs() && !out.contains(v) { out = out.push(v) }
+      }
+      out
+    }))
+}
+
+pub fn float_edges() -> Strategy[F64] {
+  sampled_from([0.0, -0.0, 1.0, -1.0, F64.MAX, -F64.MAX, F64.INFINITY, F64.NEG_INFINITY, F64.NAN], "f64-edges/1").unwrap()
+}
+
+fn paired[A, B](x: Sample[A], y: Sample[B]) -> Sample[(A, B)] {
+  if x.value.is_none() || y.value.is_none() {
+    return rejected()
+  }
+  Sample { value: Some((x.value.unwrap(), y.value.unwrap())), count: x.count + y.count, child: fn(i: Int) {
+    if i < x.count { paired((x.child)(i), y) } else { paired(x, (y.child)(i - x.count)) }
+  }
+  }
+}
+
+pub fn pair[A, B](a: Strategy[A], b: Strategy[B]) -> Strategy[(A, B)] {
+  Strategy { version: "pair/1(" + a.version + "," + b.version + ")/valid", generate: fn(r: random.Rng, n: Int) {
+    let (x, next) = (a.generate)(r, n)
+    let (y, after) = (b.generate)(next, n)
+    (paired(x, y), after)
+  }
+  }
+}
+
+fn present[T](x: Sample[T]) -> Sample[Option[T]] {
+  if x.value.is_none() {
+    return rejected()
+  }
+  Sample { value: Some(x.value), count: x.count + 1, child: fn(i: Int) -> Sample[Option[T]] {
+    if i == 0 { leaf(None) } else { present((x.child)(i - 1)) }
+  }
+  }
+}
+
+pub fn optional[T](s: Strategy[T]) -> Strategy[Option[T]] {
+  Strategy { version: "option/1(" + s.version + ")/valid", generate: fn(r: random.Rng, n: Int) -> (Sample[Option[T]], random.Rng) {
+    let (some, next) = r.next_bool()
+    if !some {
+      return (leaf(None), next)
+    }
+    let (x, after) = (s.generate)(next, n)
+    (present(x), after)
+  }
+  }
+}
+
+pub fn results[A, B](a: Strategy[A], b: Strategy[B]) -> Strategy[Result[A, B]] {
+  let good = map(a, "ok", fn(x: A) -> Result[A, B] { Ok(x) })
+  let bad = map(b, "err", fn(y: B) -> Result[A, B] { Err(y) })
+  one_of([good, bad]).unwrap()
+}
+
+fn vector[T](items: Array[Sample[T]], minimum: Int, group: Option[fn(T, T) -> Bool]) -> Sample[Array[T]] {
+  let n = items.len()
+  for item in items { if item.value.is_none() {
+    return rejected()
+  }
+  }
+  let mut count = 0
+  let mut width = n - minimum
+  while width > 0 {
+    count += n - width + 1
+    width = width / 2
+  }
+  let mut values: Array[T] = []
+  let mut repeated: Array[Int] = []
+  for i in 0..<n {
+    count += items[i].count
+    let v = items[i].value.unwrap()
+    if group.is_some() && !values.iter().any(fn(x: T) { (group.unwrap())(x, v) }) {
+      for j in (i + 1)..<n {
+        if (group.unwrap())(items[j].value.unwrap(), v) {
+          repeated = repeated.push(i)
+          count += items[i].count
+          break
+        }
+      }
+    }
+    values = values.push(v)
+  }
+  Sample { value: Some(values), count, child: fn(index: Int) -> Sample[Array[T]] {
+    let mut k = index
+    let mut len = n - minimum
+    while len > 0 {
+      if k <= n - len {
+        let rest = items.slice(0, k).unwrap().concat(items.slice(k + len, n).unwrap())
+        return vector(rest, minimum, group)
+      }
+      k -= n - len + 1
+      len = len / 2
+    }
+    let mut next = items
+    for i in 0..<n {
+      if k < items[i].count {
+        next[i] = (items[i].child)(k)
+        return vector(next, minimum, group)
+      }
+      k -= items[i].count
+    }
+    for i in repeated {
+      if k < items[i].count {
+        let v = (items[i].child)(k)
+        for j in 0..<n { if (group.unwrap())(items[j].value.unwrap(), items[i].value.unwrap()) { next[j] = v } }
+        break
+      }
+      k -= items[i].count
+    }
+    vector(next, minimum, group)
+  }
+  }
+}
+
+fn sequence[T](s: Strategy[T], minimum: Int, maximum: Int, group: Option[fn(T, T) -> Bool], version: String) -> Strategy[Array[T]] {
+  Strategy { version, generate: fn(r: random.Rng, n: Int) {
+    let limit = if maximum < 0 { n } else { maximum }
+    let (len, next) = r.next_int(minimum, limit + 1).unwrap()
+    let mut state = next
+    let mut items: Array[Sample[T]] = []
+    for i in 0..<len {
+      let (x, after) = (s.generate)(state, n)
+      items = items.push(x)
+      state = after
+    }
+    (vector(items, minimum, group), state)
+  }
+  }
+}
+
+pub fn arrays() -> Strategy[Array[Int]] { sequence(integers(), 0, -1, Some(fn(x: Int, y: Int) { x == y }), "array/1") }
+
+pub fn array_of[T](s: Strategy[T], minimum: Int, maximum: Int) -> Result[Strategy[Array[T]], String] {
+  if minimum < 0 || maximum < minimum || maximum > 65536 {
+    return Err("invalid array bounds")
+  }
+  Ok(sequence(s, minimum, maximum, None, "array/" + s.version + "/" + minimum.to_string() + "/" + maximum.to_string()))
+}
+
+pub fn text_from(alphabet: String, minimum: Int, maximum: Int) -> Result[Strategy[String], String] {
+  let chars = sampled_from(alphabet.chars().collect(), "chars/" + alphabet)?
+  Ok(map(array_of(chars, minimum, maximum)?, "string", fn(xs: Array[Char]) { xs.iter().collect_string() }))
+}
+
+pub fn string(minimum: Int, maximum: Int) -> Result[Strategy[String], String] {
+  text_from(" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.,/あ漢字éΩ🙂\u{301}\n\t", minimum, maximum)
+}
+
+pub fn examples[T](s: Strategy[T], c: Config) -> Result[Array[T], String] {
+  validate(c)?
+  let mut r = random.rng(c.seed)
+  let mut out: Array[T] = []
+  let mut discarded = 0
+  while out.len() < c.trials {
+    let (x, next) = (s.generate)(r, c.size)
+    r = next
+    if x.value.is_some() { out = out.push(x.value.unwrap()) } else { discarded += 1 }
+    if discarded > c.discards {
+      return Err("discard limit")
+    }
+  }
+  Ok(out)
+}
 fn validate(c: Config) -> Result[Unit, String] {
   if c.trials <= 0 || c.size < 0 || c.size > 128 || c.discards < 0 || c.budget < 0 {
     return Err("invalid config (size must be 0..128)")
@@ -164,6 +385,16 @@ fn validate(c: Config) -> Result[Unit, String] {
 
 fn same_kind(a: Verdict, b: Verdict) -> Bool {
   match (a, b) { (Fail(k, _), Fail(other, _)) => k == other, _ => false }
+}
+
+fn next_valid[T](current: Sample[T], start: Int) -> (Option[Sample[T]], Int) {
+  for i in start..<current.count {
+    let candidate = (current.child)(i)
+    if candidate.value.is_some() {
+      return (Some(candidate), i + 1)
+    }
+  }
+  (None, current.count)
 }
 
 pub fn check[T](s: Strategy[T], c: Config, prop: fn(T) -> Verdict) -> Result[Report[T], String] {
@@ -177,9 +408,10 @@ pub fn check[T](s: Strategy[T], c: Config, prop: fn(T) -> Verdict) -> Result[Rep
   let mut stop = Passed
   while trial - discarded < c.trials {
     trial += 1
-    let (x, next) = (s.generate)(state, c.size)
+    let (sample, next) = (s.generate)(state, c.size)
+    let mut current = sample
     state = next
-    verdict = if (s.accepts)(x) { prop(x) } else { Discard }
+    verdict = if sample.value.is_some() { prop(sample.value.unwrap()) } else { Discard }
     if verdict == Pass { continue }
     if verdict == Discard {
       discarded += 1
@@ -189,6 +421,7 @@ pub fn check[T](s: Strategy[T], c: Config, prop: fn(T) -> Verdict) -> Result[Rep
       }
       continue
     }
+    let x = sample.value.unwrap()
     path = path.push(x)
     if prop(x) != verdict {
       stop = Unstable
@@ -197,11 +430,78 @@ pub fn check[T](s: Strategy[T], c: Config, prop: fn(T) -> Verdict) -> Result[Rep
     stop = Budget
     while evaluations < c.budget {
       let mut changed = false
-      for y in (s.shrink)(path[path.len() - 1]) {
-        if !(s.accepts)(y) { continue }
+      let mut cursor = 0
+      while cursor < current.count {
+        let (candidate, next_index) = next_valid(current, cursor)
+        if candidate.is_none() { break }
+        cursor = next_index
+        let y = candidate.unwrap().value.unwrap()
         evaluations += 1
         let result = prop(y)
         if same_kind(verdict, result) {
+          current = candidate.unwrap()
+          path = path.push(y)
+          verdict = result
+          changed = true
+          break
+        }
+        if evaluations == c.budget { break }
+      }
+      if !changed {
+        if evaluations < c.budget { stop = Exhausted }
+        break
+      }
+    }
+    break
+  }
+  Ok(Report { config: c, version: s.version, trial, discarded, original: path.get(0),
+    minimal: path.get(path.len() - 1), verdict, path, evaluations, stop
+  })
+}
+
+pub async fn check_async[T](s: Strategy[T], c: Config, prop: async fn(T) -> Verdict effects { Async | e }) -> Result[Report[T], String] effects { Async | e } {
+  validate(c)?
+  let mut state = random.rng(c.seed)
+  let mut trial = 0
+  let mut discarded = 0
+  let mut evaluations = 0
+  let mut path: Array[T] = []
+  let mut verdict = Pass
+  let mut stop = Passed
+  while trial - discarded < c.trials {
+    trial += 1
+    let (sample, next) = (s.generate)(state, c.size)
+    let mut current = sample
+    state = next
+    verdict = if sample.value.is_some() { await prop(sample.value.unwrap()) } else { Discard }
+    if verdict == Pass { continue }
+    if verdict == Discard {
+      discarded += 1
+      if discarded > c.discards {
+        stop = TooManyDiscards
+        break
+      }
+      continue
+    }
+    let x = sample.value.unwrap()
+    path = path.push(x)
+    if (await prop(x)) != verdict {
+      stop = Unstable
+      break
+    }
+    stop = Budget
+    while evaluations < c.budget {
+      let mut changed = false
+      let mut cursor = 0
+      while cursor < current.count {
+        let (candidate, next_index) = next_valid(current, cursor)
+        if candidate.is_none() { break }
+        cursor = next_index
+        let y = candidate.unwrap().value.unwrap()
+        evaluations += 1
+        let result = await prop(y)
+        if same_kind(verdict, result) {
+          current = candidate.unwrap()
           path = path.push(y)
           verdict = result
           changed = true
@@ -228,7 +528,7 @@ pub fn replay[T](s: Strategy[T], report: Report[T]) -> Result[T, String] {
   validate(report.config)?
   let mut state = random.rng(report.config.seed)
   for i in 1..<report.trial { state = (s.generate)(state, report.config.size).1 }
-  Ok((s.generate)(state, report.config.size).0)
+  (s.generate)(state, report.config.size).0.value.ok_or("discarded replay")
 }
 
 pub fn message[T](r: Report[T]) -> String {
@@ -243,4 +543,107 @@ pub async fn save[T: Codec](path: String, value: T) -> Result[Unit, String] effe
 
 pub async fn load[T: Codec](path: String) -> Result[T, String] effects { Async, FileSystem } {
   Json.decode(await fs.read_text(path)?)
+}
+
+pub fn sets[T: Eq + Hash](s: Strategy[T], max_size: Int) -> Result[Strategy[Set[T]], String] {
+  Ok(map(array_of(s, 0, max_size)?, "set", fn(xs: Array[T]) {
+    let mut out: Set[T] = Set.new()
+    for x in xs { out = out.insert(x) }
+    out
+  }))
+}
+
+pub fn dictionaries[K: Eq + Hash, V](keys: Strategy[K], values: Strategy[V], max_size: Int) -> Result[Strategy[Map[K, V]], String] {
+  Ok(map(array_of(pair(keys, values), 0, max_size)?, "map", fn(xs: Array[(K, V)]) {
+    let mut out: Map[K, V] = Map.new()
+    for (k, v) in xs { out = out.insert(k, v) }
+    out
+  }))
+}
+
+pub fn recursive[T](base: Strategy[T], depth: Int, extend: fn(Strategy[T]) -> Strategy[T]) -> Result[Strategy[T], String] {
+  if depth < 0 || depth > 16 {
+    return Err("invalid recursion depth")
+  }
+  let mut s = base
+  for i in 0..<depth { s = one_of([base, extend(s)])? }
+  Ok(s)
+}
+
+pub fn distribution[T](s: Strategy[T], c: Config, classify: fn(T) -> String) -> Result[Map[String, Int], String] {
+  let mut counts: Map[String, Int] = Map.new()
+  for x in examples(s, c)? {
+    let name = classify(x)
+    counts = counts.insert(name, counts.get(name).unwrap_or(0) + 1)
+  }
+  Ok(counts)
+}
+
+pub fn coverage(counts: Map[String, Int], name: String, minimum: F64) -> Result[Unit, String] {
+  if !minimum.is_finite() || minimum < 0.0 || minimum > 1.0 {
+    return Err("expected fraction in [0,1]")
+  }
+  let mut n = 0
+  for k in counts.keys() { n += counts.get(k).unwrap() }
+  if n == 0 || counts.get(name).unwrap_or(0).to_f64() < minimum * n.to_f64() {
+    return Err("insufficient coverage: " + name)
+  }
+  Ok(())
+}
+
+// Replay every candidate from the initial model so deleted steps cannot
+// silently bypass preconditions of subsequent steps.
+pub fn stateful[M, A](actions: Strategy[Array[A]], c: Config, initial: M, step: fn(M, A) -> Result[M, Verdict], invariant_fn: fn(M) -> Verdict) -> Result[Report[Array[A]], String] {
+  check(actions, c, fn(xs: Array[A]) -> Verdict {
+    let mut model = initial
+    for x in xs {
+      match step(model, x) {
+        Err(v) => {
+          return v
+        },
+        Ok(next) => { model = next },
+      }
+      let verdict = invariant_fn(model)
+      if verdict != Pass {
+        return verdict
+      }
+    }
+    Pass
+  })
+}
+
+pub fn floats32(low: F64, high: F64) -> Result[Strategy[F32], String] {
+  if low < -3.4028234663852886e38 || high > 3.4028234663852886e38 {
+    return Err("range outside F32")
+  }
+  let s = map(floats(low, high)?, "f32", fn(x: F64) { x.to_f32() })
+  Ok(filter(s, "bounds", fn(x: F32) { x.to_f64() >= low && x.to_f64() < high }))
+}
+
+pub fn such_that[T](s: Strategy[T], version: String, predicate: fn(T) -> Bool) -> Strategy[T] {
+  filter(s, version, predicate)
+}
+
+// Rerun concrete regression values first. Keep all original failures so that
+// future generator versions do not need the old seed sequence.
+pub async fn regression[T: Codec](path: String, s: Strategy[T], c: Config, prop: fn(T) -> Verdict) -> Result[Report[T], String] effects { Async, FileSystem } {
+  let mut cases: Array[T] = []
+  let exists = await fs.exists(path)?
+  if exists {
+    cases = await load(path)?
+    for i in 0..<cases.len() {
+      let v = prop(cases[i])
+      if v != Pass && v != Discard {
+        let saved = just(cases[i], "regression/" + i.to_string())
+        return check(saved, c, prop)
+      }
+    }
+  }
+  let r = check(s, c, prop)?
+  if r.minimal.is_some() && r.stop != Unstable {
+    let updated = cases.push(r.minimal.unwrap())
+    if exists { await fs.replace_text(path, Json.encode(updated)?)? }
+    else { await save(path, updated)? }
+  }
+  Ok(r)
 }

@@ -1,0 +1,70 @@
+import akashi as a
+
+@test fn bounded() {
+  let c = a.Config { seed: 13, trials: 40, .. }
+  assert a.int_range(1, 1).is_err()
+  let s = a.int_range(-10, 12).unwrap()
+  let xs = a.examples(s, c).unwrap()
+  assert xs == a.examples(s, c).unwrap()
+  for x in xs {
+    assert x >= -10 && x < 12
+  }
+  let code = a.text_from("漢🙂", 2, 4).unwrap()
+  for v in a.examples(code, c).unwrap() {
+    assert v.len() >= 2 && v.len() <= 4
+  }
+  assert a.examples(a.float_edges(), c).unwrap().iter().any(fn(x: F64) { x.is_nan() })
+  for f in a.examples(a.floats(-1.0, 1.0).unwrap(), c).unwrap() {
+    assert f >= -1.0 && f < 1.0
+  }
+  let counts = a.distribution(a.booleans(), c, fn(b: Bool) { if b { "yes" } else { "no" } }).unwrap()
+  assert a.coverage(counts, "yes", 0.1).is_ok()
+  assert a.coverage(counts, "missing", 0.1).is_err()
+}
+
+@test fn composed() {
+  let c = a.Config { seed: 12, trials: 20, .. }
+  let s = a.map(a.int_range(3, 10).unwrap(), "double", fn(i: Int) { i * 2 })
+  let arr = a.array_of(s, 1, 5).unwrap()
+  let r = a.check(arr, c, fn(xs: Array[Int]) { a.Fail("all", "") }).unwrap()
+  assert r.minimal == Some([6])
+  assert a.replay(arr, r).unwrap() == r.original.unwrap()
+  let dep = a.flat_map(s, "length", fn(n: Int) { a.array_of(a.booleans(), n, n).unwrap() })
+  for xs in a.examples(dep, c).unwrap() {
+    assert xs.len() % 2 == 0
+  }
+  let dict = a.dictionaries(a.string(0, 3).unwrap(), a.results(a.booleans(), s), 3).unwrap()
+  assert a.examples(dict, c).unwrap().len() == 20
+  assert a.examples(a.sets(a.integers(), 6).unwrap(), c).unwrap().len() == 20
+  assert a.frequency([1.0, 0.0], [s]).is_err()
+}
+
+@test fn model() {
+  let actions = a.array_of(a.int_range(1, 4).unwrap(), 0, 8).unwrap()
+  let r = a.stateful(actions, a.Config { seed: 3, .. }, 0, fn(n: Int, x: Int) -> Result[Int, a.Verdict] { Ok(n + x) }, fn(n: Int) {
+    if n > 2 { a.Fail("limit", "") } else { a.Pass }
+  }).unwrap()
+  assert r.minimal.is_some()
+  assert r.minimal.unwrap().len() <= 3
+}
+
+@test fn filtered_input_never_reaches_transform() {
+  let s = a.filter(a.integers(), "nonzero", fn(x: Int) { x != 0 })
+  let quotients = a.map(s, "divide", fn(x: Int) { 100 / x })
+  let r = a.check(quotients, a.Config { seed: 1, size: 0, discards: 1, .. }, fn(q: Int) { a.Pass }).unwrap()
+  assert r.stop == a.TooManyDiscards
+  let f = a.check(quotients, a.Config { seed: 1, .. }, fn(q: Int) { a.Fail("x", "") }).unwrap()
+  assert f.minimal.unwrap().abs() == 100
+}
+
+async fn positive(x: Int) -> a.Verdict effects { Async } {
+  if x > 0 { a.Fail("positive", "") } else { a.Pass }
+}
+
+@test async fn async_shrink() effects { Async } {
+  let c = a.Config { seed: 7, .. }
+  let r = (await a.check_async(a.integers(), c, positive)).unwrap()
+  assert r.minimal == Some(1)
+  let f = a.floats32(-1.0, 1.0).unwrap()
+  assert a.examples(f, c).unwrap().len() == 100
+}

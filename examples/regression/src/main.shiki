@@ -16,5 +16,7 @@ async fn main() -> Result[Unit, String] effects { Async, FileSystem, Console } {
   let xs: Array[Int] = await a.load("example.json")?
   assert property(xs) == a.Fail("length", "duplicate lost")
   println(xs)
+  let report = await a.regression("cases.json", a.arrays(), a.Config { seed: 7, .. }, property)?
+  assert report.minimal == Some([0, 0])
   Ok(())
 }
