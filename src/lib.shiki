@@ -1,3 +1,4 @@
+import std.time
 import std.random
 import std.fs
 import std.bytes
@@ -727,4 +728,97 @@ pub async fn regression[T: Codec](path: String, s: Strategy[T], c: Config, prop:
     else { await save(path, updated)? }
   }
   Ok(r)
+}
+
+// Use ordinary constructors so field shrinking survives composition.
+pub fn record[A, B, T](a: Strategy[A], b: Strategy[B], version: String, build: fn(A, B) -> T) -> Strategy[T] {
+  map(pair(a, b), version, fn(x: (A, B)) { build(x.0, x.1) })
+}
+
+pub fn variant[A, T](source: Strategy[A], version: String, build: fn(A) -> T) -> Strategy[T] {
+  map(source, version, build)
+}
+
+pub fn boundary_ints(low: Int, high: Int) -> Result[Strategy[Int], String] {
+  let regular = int_range(low, high)?
+  let mut edges = [low, high - 1]
+  for i in [-1, 0, 1] {
+    if i >= low && i < high && !edges.contains(i) { edges = edges.push(i) }
+  }
+  frequency([2.0, 1.0], [sampled_from(edges, "edges/" + regular.version)?, regular])
+}
+
+pub fn datetimes() -> Strategy[String] {
+  map(boundary_ints(0, 4102444800).unwrap(), "utc/1", fn(t: Int) {
+    time.format(time.from_millis(t * 1000).unwrap(), "UTC").unwrap()
+  })
+}
+
+pub fn paths() -> Strategy[String] {
+  let segment = text_from("abcdefghijk0123456789_漢", 1, 12).unwrap()
+  record(segment, segment, "path/1", fn(dir: String, file: String) { dir + "/" + file })
+}
+
+pub fn json_documents() -> Strategy[String] {
+  one_of([map(arrays(), "json/ints", fn(xs: Array[Int]) { Json.encode(xs).unwrap() }),
+    map(string(0, 24).unwrap(), "json/object", fn(s: String) { "{\"value\":" + Json.encode(s).unwrap() + "}" }),
+    sampled_from(["null", "true", "false", "{}", "[]"], "json/atom").unwrap()]).unwrap()
+}
+
+fn property_id(name: String) -> Result[String, String] {
+  if name.is_empty() || name.len() > 120 {
+    return Err("invalid property name")
+  }
+  for c in name.chars() {
+    if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+      return Err("use a test identifier as property name")
+    }
+  }
+  Ok(name)
+}
+
+pub fn check_cases[T](cases: Array[T], s: Strategy[T], c: Config, prop: fn(T) -> Verdict) -> Result[Report[T], String] {
+  validate(c)?
+  for i in 0..<cases.len() {
+    let x = cases[i]
+    let v = prop(x)
+    if v != Pass && v != Discard {
+      let stop = if prop(x) == v { Exhausted } else { Unstable }
+      return Ok(Report { config: c, version: "case/" + i.to_string(), trial: 1, discarded: 0,
+        original: Some(x), minimal: Some(x), verdict: v, path: [x], evaluations: 0, stop
+      })
+    }
+  }
+  check(s, c, prop)
+}
+
+pub fn assertion[T: Codec](name: String, r: Report[T]) -> Result[Unit, String] {
+  let id = property_id(name)?
+  if r.stop == Passed {
+    return Ok(())
+  }
+  let detail = match r.minimal { Some(x) => " minimal=" + Json.encode(x)?, None => "" }
+  Err(message(r) + detail + "\nshiki test --filter " + id)
+}
+
+pub fn for_all[T: Codec](name: String, s: Strategy[T], c: Config, prop: fn(T) -> Verdict) -> Result[Unit, String] {
+  assertion(name, check(s, c, prop)?)
+}
+
+pub async fn database[T: Codec](dir: String, name: String, s: Strategy[T], c: Config, prop: fn(T) -> Verdict) -> Result[Report[T], String] effects { Async, FileSystem } {
+  let id = property_id(name)?
+  validate(c)?
+  await fs.create_dir_all(dir)?
+  await regression(dir + "/case-" + id + ".json", s, c, prop)
+}
+
+// Optional structured error boundary. Keep the original Result signatures
+// so that callers can continue to propagate errors with ?.
+pub struct Failure { pub library: String, pub operation: String, pub detail: String }
+
+pub fn context[T](operation: String, result: Result[T, String]) -> Result[T, Failure] {
+  match result {
+    Ok(value) => Ok(value),
+    Err(detail) => Err(Failure { library: "akashi", operation, detail }),
+  }
 }

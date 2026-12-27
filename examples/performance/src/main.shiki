@@ -1,0 +1,17 @@
+import akashi as a
+
+@bench
+fn benchmark() { samples() }
+
+fn samples() {
+  let s = a.boundary_ints(-5000, 5001).unwrap()
+  a.for_all("samples", s, a.Config { seed: 27, trials: 2000, .. }, fn(x: Int) {
+    if x >= -5000 && x <= 5000 { a.Pass } else { a.Fail("range", "outside") }
+  }).unwrap()
+}
+
+fn main() {
+  samples()
+  let xs = a.examples(a.paths(), a.Config { seed: 91, trials: 500, .. }).unwrap()
+  assert xs.len() == 500
+}
