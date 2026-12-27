@@ -1,0 +1,26 @@
+import akashi as a
+import std.serde
+struct Item { n: Int, ok: Bool }
+enum Choice { One(Item), Other }
+
+@test fn generated_records() {
+  let c = a.Config { seed: 10, trials: 16, .. }
+  let rows = a.record(a.boundary_ints(-2, 3).unwrap(), a.booleans(), "item", fn(n: Int, ok: Bool) { Item { n, ok } })
+  let variants = a.one_of([a.just(Other, "other"), a.variant(rows, "one", fn(x: Item) { One(x) })]).unwrap()
+  assert a.examples(variants, c).unwrap().len() == 16
+  for x in a.examples(a.json_documents(), c).unwrap() {
+    assert serde.parse_json(x).is_ok()
+  }
+  for x in a.examples(a.datetimes(), c).unwrap() {
+    assert x.len() >= 19
+  }
+  for x in a.examples(a.paths(), c).unwrap() {
+    assert x.contains("/")
+  }
+  a.for_all("generated_records", a.integers(), c, fn(n: Int) { a.Pass }).unwrap()
+  let r = a.check_cases([123], a.integers(), c, fn(n: Int) { a.Fail("fixed", "") }).unwrap()
+  assert r.minimal == Some(123)
+  let msg = a.assertion("generated_records", r).unwrap_err()
+  assert msg.contains("minimal=123") && msg.contains("shiki test --filter generated_records")
+  assert a.assertion("../x", r).is_err()
+}

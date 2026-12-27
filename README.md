@@ -6,7 +6,7 @@ Reproducible property-based testing and counterexample shrinking for Shiki.
 
 ## 使い方
 
-[Shiki 0.10.0（28ed34b）](https://github.com/ks250206/shiki-lang/tree/28ed34bf66755b93d4086dff5d32be8eec4098b1) の Linux Interpreter で確認しています。CLI を PATH に置き、このリポジトリで `shiki test` を実行してください。利用側のプロジェクトからは `shiki add akashi --path ../akashi` で追加できます。
+[Shiki 0.13.0 開発版（51c83cb）](https://github.com/ks250206/shiki-lang/tree/51c83cb45101867aadb9c1361a2b77a87b8ce948) の Linux Interpreter で確認しています。CLI を PATH に置き、このリポジトリで `shiki test` を実行してください。利用側のプロジェクトからは `shiki add akashi --path ../akashi` で追加できます。
 
 ```shiki
 import akashi as a
@@ -83,3 +83,30 @@ let inputs = a.examples(users, config).unwrap()
 - arrays は同じ整数を一括で縮小します。array_of は要素の等価性を仮定せず、区間削除と各要素の縮小を行います。
 - stateful は初期状態も検査します。Err(Pass) は状態を変えずに次の操作に進みます。候補を調べ尽くした場合は予算の最終回でも Exhausted になります。
 - 保存済みケースで失敗すると1回再確認します。再現しない場合は Unstable です。保存済みの値は Report.original から取得できます。例ではファイルの追記用に modify も許可しています。
+
+## プロパティテストを追加する
+
+テスト名と同じ識別子を渡し、テスト関数から結果を直接返すと、失敗時に seed、縮小後の反例、再実行コマンドが表示されます。再実行には同じ生成器と設定を使います。
+
+~~~shiki
+import akashi as a
+
+@test fn bounds() -> Result[Unit, String] {
+  let values = a.boundary_ints(-100, 101)?
+  a.for_all("bounds", values, a.Config { seed: 42, .. }, fn(n: Int) {
+    if n >= -100 && n <= 100 { a.Pass } else { a.Fail("range", "outside") }
+  })
+}
+~~~
+
+- `record` は2つの生成器の値をコンストラクターに渡します。さらに組み合わせれば3フィールド以上も扱えます。`variant` と `one_of` で列挙型を作れます。[生成例](tests/property.shiki)
+- `boundary_ints(low, high)` は半開区間の両端と区間内の −1、0、1 に重みを付けます。必ず先に試す値は `check_cases` に配列で渡します。指定例の失敗時は具体値を保持し、生成した値は通常どおり縮小します。
+- `datetimes` は1970年から2099年の UTC 日時、`paths` は相対パス、`json_documents` は整数配列、オブジェクト、基本値の JSON テキストを生成します。
+- `database(dir, name, strategy, config, prop)` はディレクトリを作り、テストごとに `case-名前.json` を管理します。ASCII 英数字と下線の識別子を使い、同名のテストを同時に書き込まないでください。権限は [regression](examples/regression) の例を参照してください。
+- `python tools/properties.py --jobs 2 --timeout-ms 30000 bounded generated_records` は重複しないテスト名のフィルターを別プロセスで並列実行します。制限時間は各テストに適用します。seed はテスト内で固定し、結果は指定順に `target/properties/junit.xml` と `index.html` に保存します。引数を省くと全テストを一度実行します。
+
+## API と互換性
+
+[公開 API 一覧](API.md) と [変更履歴](CHANGELOG.md) を参照してください。既存の Result 戻り値を保ち、必要な箇所で `context("load", result)` を使うと、ライブラリ名、操作名、元のエラーを持つ Failure に変換できます。
+
+`shiki test` でテストを実行します。`python tools/quality.py` は API 一覧と実装の一致を検査し、[性能測定用の例](examples/performance/src/main.shiki) を Interpreter で測定します。中央値が設定した上限を超えると失敗します。実行環境の差を考慮した粗い検査です。公開 API の変更時は互換性と移行方法を確認して変更履歴に記載し、`python tools/quality.py --update` で一覧を更新します。将来廃止する API は削除前に代替手段を案内します。
