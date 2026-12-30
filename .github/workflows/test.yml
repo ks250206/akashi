@@ -33,6 +33,7 @@ jobs:
           shiki check
           for example in examples/*/shiki.toml; do (cd "$(dirname "$example")" && shiki check); done
           shiki test
+          shiki run examples/routes
       - name: Exercise persisted counterexamples twice
         working-directory: examples/regression
         run: |
