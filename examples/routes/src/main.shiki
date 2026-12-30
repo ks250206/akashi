@@ -1,0 +1,58 @@
+import akashi as a
+import std.http
+import std.url
+
+// Generate decoded segments first so shrinking never cuts a %HH sequence.
+fn segments() -> a.Strategy[Array[String]] {
+  let part = a.text_from("a/桜 +%?会", 0, 5).unwrap()
+  a.array_of(part, 1, 6).unwrap()
+}
+
+fn path(parts: Array[String]) -> String {
+  let mut encoded: Array[String] = []
+  for part in parts { encoded = encoded.push(url.encode(part).unwrap()) }
+  "/" + encoded.join("/")
+}
+
+// One nonempty parameter per segment, decoded exactly once. A query is not a segment.
+fn property(parts: Array[String]) -> a.Verdict {
+  let mut pattern = ""
+  let mut expected: Array[(String, String)] = []
+  for i in 0..<parts.len() {
+    let name = "p" + i.to_string()
+    pattern = pattern + "/{" + name + "}"
+    expected = expected.push((name, parts[i]))
+  }
+  let req = http.get(path(parts) + "?q=/extra")
+  let wanted = if parts.contains("") { None } else { Some(expected) }
+  match http.path_params(pattern, req) {
+    Ok(actual) => if actual == wanted { a.Pass } else { a.Fail("route", path(parts)) },
+    Err(reason) => a.Fail("decode", reason),
+  }
+}
+
+// Deliberately wrong: decoding the whole path before splitting turns %2F into a separator.
+fn decode_first(parts: Array[String]) -> a.Verdict {
+  let decoded = url.decode(path(parts)).unwrap()
+  if decoded.split("/").len() != parts.len() + 1 { a.Fail("separator", path(parts)) } else { a.Pass }
+}
+
+fn main() -> Result[Unit, String] effects { Console } {
+  let strategy = segments()
+  let config = a.Config { seed: 42, trials: 100, .. }
+  for parts in [[""], ["会議", "桜"], ["a/b", "%2F", "a + b"], ["a", "", "z"]] {
+    assert property(parts) == a.Pass
+  }
+  let checked = a.check(strategy, config, property)?
+  assert checked.stop == a.Passed
+  let report = a.check(strategy, config, decode_first)?
+  let original = a.replay(strategy, report)?
+  assert report.original == Some(original)
+  assert report.minimal == Some(["/"])
+  assert report.stop == a.Exhausted
+  println(a.message(report))
+  println("original: " + Json.encode(original)?)
+  for step in report.path { println("shrink: " + Json.encode(step)?) }
+  println("minimal: " + path(report.minimal.unwrap()))
+  Ok(())
+}
