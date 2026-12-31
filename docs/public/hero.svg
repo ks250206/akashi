@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 360" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">Akashi のプロパティベーステストと反例縮小フロー</title>
+  <desc id="hero-desc">生成器から多数の入力を作り性質を検査し、見つけた反例を自動縮小して最小再現ケースとシード再現へ導く流れ</desc>
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fafdfb"/>
+      <stop offset="100%" stop-color="#e5f4f0"/>
+    </linearGradient>
+    <linearGradient id="jade-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0e6b5e"/>
+      <stop offset="100%" stop-color="#228678"/>
+    </linearGradient>
+    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="118%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#093831" flood-opacity="0.09"/>
+    </filter>
+    <marker id="arrow-jade" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#1b7e70"/>
+    </marker>
+    <marker id="arrow-fail" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#b8422a"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="1" y="1" width="558" height="358" rx="18" fill="url(#bg-grad)" stroke="#c7e2dc" stroke-width="1.5"/>
+
+  <!-- Header bar -->
+  <text x="26" y="33" font-family="Inter, 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.5" font-weight="700" fill="#0e6b5e" letter-spacing="0.07em">PROPERTY-BASED TESTING &amp; SHRINKING</text>
+  <line x1="26" y1="44" x2="534" y2="44" stroke="#cde4df" stroke-width="1"/>
+
+  <!-- Row 1 Left: Generators -->
+  <g filter="url(#card-shadow)">
+    <rect x="24" y="60" width="144" height="106" rx="11" fill="#ffffff" stroke="#c3dfd9" stroke-width="1.2"/>
+    <rect x="35" y="71" width="84" height="19" rx="9.5" fill="#dff4f0"/>
+    <text x="77" y="84" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700" fill="#0b5c51">Strategy[T]</text>
+    <text x="35" y="106" font-family="Inter, 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.5" font-weight="700" fill="#132c28">生成器</text>
+    <text x="35" y="124" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8" fill="#2c4d47">arrays() / int_range</text>
+    <text x="35" y="139" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8" fill="#2c4d47">text_from / pair</text>
+    <text x="35" y="154" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8" fill="#2c4d47">map / flat_map / filter</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M 168 113 L 194 113" fill="none" stroke="#1b7e70" stroke-width="1.8" marker-end="url(#arrow-jade)"/>
+
+  <!-- Row 1 Center: Property Check (Many Inputs) -->
+  <g filter="url(#card-shadow)">
+    <rect x="198" y="60" width="154" height="106" rx="11" fill="url(#jade-grad)"/>
+    <rect x="204" y="66" width="142" height="94" rx="7.5" fill="none" stroke="#83d8cb" stroke-width="1" stroke-opacity="0.45"/>
+    <text x="275" y="87" text-anchor="middle" font-family="Inter, 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="13" font-weight="700" fill="#ffffff">性質の検査</text>
+    <text x="275" y="103" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.6" fill="#bcefe7">check(s, Config, prop)</text>
+    <line x1="214" y1="112" x2="336" y2="112" stroke="#83d8cb" stroke-opacity="0.4" stroke-width="1"/>
+    <text x="214" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.6" fill="#eefcf9">#1 [3, -1]     → Pass</text>
+    <text x="214" y="142" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.6" fill="#eefcf9">#2 [0]         → Pass</text>
+    <text x="214" y="156" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.6" fill="#ffd9cf">#3 [8,3,8,4]   → Fail</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M 352 113 L 378 113" fill="none" stroke="#b8422a" stroke-width="1.8" marker-end="url(#arrow-fail)"/>
+
+  <!-- Row 1 Right: Counterexample Found -->
+  <g filter="url(#card-shadow)">
+    <rect x="382" y="60" width="154" height="106" rx="11" fill="#ffffff" stroke="#e8c3ba" stroke-width="1.3"/>
+    <rect x="393" y="71" width="96" height="19" rx="9.5" fill="#fcebe7"/>
+    <text x="441" y="84" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8" font-weight="700" fill="#a1351f">Counterexample</text>
+    <text x="393" y="106" font-family="Inter, 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.5" font-weight="700" fill="#4c1b12">反例を検出</text>
+    <text x="393" y="125" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.2" font-weight="700" fill="#7f2818">[8, 3, 8, 4]</text>
+    <text x="393" y="142" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.6" fill="#7f2818">Fail("length", ...)</text>
+    <text x="393" y="156" font-family="Inter, 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="9.5" fill="#8d4638">再評価で再現性を確認</text>
+  </g>
+
+  <!-- Curved connector from Counterexample down to Shrinking -->
+  <path d="M 459 166 L 459 182 Q 459 190 451 190 L 148 190 Q 140 190 140 198 L 140 205" fill="none" stroke="#1b7e70" stroke-width="1.8" marker-end="url(#arrow-jade)"/>
+
+  <!-- Row 2 Left: Shrinking -->
+  <g filter="url(#card-shadow)">
+    <rect x="24" y="209" width="244" height="106" rx="11" fill="#ffffff" stroke="#b9dcd5" stroke-width="1.3"/>
+    <rect x="35" y="220" width="76" height="19" rx="9.5" fill="#dff4f0"/>
+    <text x="73" y="233" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700" fill="#0b5c51">Shrinking</text>
+    <text x="120" y="233" font-family="Inter, 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.2" font-weight="700" fill="#132c28">同じ失敗分類のまま自動縮小</text>
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.2">
+      <rect x="35" y="249" width="84" height="24" rx="6" fill="#f3faf8" stroke="#cde4df"/>
+      <text x="77" y="264.5" text-anchor="middle" fill="#2a4b45">[8, 3, 8, 4]</text>
+      <text x="128" y="264.5" text-anchor="middle" fill="#1b7e70" font-weight="700">→</text>
+      <rect x="137" y="249" width="52" height="24" rx="6" fill="#e6f6f2" stroke="#9fd7cc"/>
+      <text x="163" y="264.5" text-anchor="middle" fill="#0e6b5e">[8, 8]</text>
+      <text x="198" y="264.5" text-anchor="middle" fill="#1b7e70" font-weight="700">→</text>
+      <rect x="207" y="249" width="50" height="24" rx="6" fill="#0e6b5e"/>
+      <text x="232" y="264.5" text-anchor="middle" font-weight="700" fill="#ffffff">[0, 0]</text>
+    </g>
+    <text x="35" y="294" font-family="Inter, 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="9.8" fill="#466862">区間削除・要素簡約・重複一括縮小を予算内で探索</text>
+    <text x="35" y="307" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.4" fill="#466862">report.path に縮小経路を記録</text>
+  </g>
+
+  <!-- Arrow Shrinking -> Minimal & Replay -->
+  <path d="M 268 262 L 296 262" fill="none" stroke="#1b7e70" stroke-width="1.8" marker-end="url(#arrow-jade)"/>
+
+  <!-- Row 2 Right: Minimal Reproducible Case & Seed Replay -->
+  <g filter="url(#card-shadow)">
+    <rect x="300" y="209" width="236" height="106" rx="11" fill="#ffffff" stroke="#83d8cb" stroke-width="1.5"/>
+    <rect x="311" y="220" width="108" height="19" rx="9.5" fill="#d7f3ec"/>
+    <text x="365" y="233" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8" font-weight="700" fill="#085348">Minimal &amp; Replay</text>
+    <text x="311" y="254" font-family="Inter, 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.5" font-weight="700" fill="#132c28">最小再現ケースと永続化</text>
+    <text x="311" y="272" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8" fill="#0e6b5e">minimal: Some([0, 0])</text>
+    <text x="311" y="288" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.6" fill="#2c4d47">replay(s, report)   // seed 再現</text>
+    <text x="311" y="303" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.6" fill="#2c4d47">regression("cases.json", ...)</text>
+  </g>
+
+  <!-- Bottom caption -->
+  <text x="280" y="340" text-anchor="middle" font-family="Inter, 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.2" fill="#355f57">決定的な seed による再現と、JSON 回帰ケースへの自動固定までを一貫して実行</text>
+</svg>

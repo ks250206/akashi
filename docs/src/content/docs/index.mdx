@@ -1,0 +1,67 @@
+---
+title: Akashi 公式ガイド
+description: 期待する性質を満たさない入力を探し最小反例に縮める Shiki 用プロパティベーステストライブラリ Akashi（証）の公式ガイド。
+template: splash
+hero:
+  title: 'Akashi <span>証</span>'
+  tagline: 期待する性質を満たさない入力を探し出し、失敗を再現できる小さな例に自動で縮める Shiki 用プロパティベーステストライブラリです。決定的なシード再現、状態遷移テスト、JSON による回帰ケースの保存まで標準ライブラリだけで動作します。
+  image:
+    html: '<img src="./hero.svg" alt="Akashi のプロパティベーステストと反例縮小フロー" />'
+  actions:
+    - text: はじめる
+      link: ./guide/start/
+      icon: right-arrow
+    - text: API リファレンス
+      link: ./reference/api/
+      variant: secondary
+---
+
+## 性質を書き、反例を見つけて縮める
+
+`akashi` では、入力を生成する `Strategy[T]` と、`Pass` / `Discard` / `Fail(kind, detail)` を返す判定関数を `check` に渡すだけでプロパティベーステストを実行できます。
+
+```shiki
+import akashi as a
+
+@test fn double_reverse() {
+  let config = a.Config { seed: 7, trials: 100, .. }
+  let result = a.check(a.arrays(), config, fn(xs: Array[Int]) {
+    if xs.reverse().reverse() == xs {
+      a.Pass
+    } else {
+      a.Fail("reverse", "order changed")
+    }
+  }).unwrap()
+  assert result.stop == a.Passed
+}
+```
+
+性質に反する入力が見つかると、同じ失敗分類を保ったまま `[8, 3, 8, 4]` → `[8, 8]` → `[0, 0]` のように自動で縮小します。見つかった反例は `replay` でシードから再生成できるほか、`save` / `load` や `regression` で JSON ファイルに固定できます。
+
+## 目的から探す
+
+<div class="topics">
+  <a href="./guide/start/">
+    <strong>導入とはじめの一歩</strong>
+    <small>shiki.toml への追加、最初のプロパティテスト、@test との組み合わせ、状態遷移・非同期テストの入口</small>
+  </a>
+  <a href="./guide/generators/">
+    <strong>生成器と合成</strong>
+    <small>基本型・コレクション・文字列の生成器、map / flat_map / filter / recursive、独自型 Strategy の作り方</small>
+  </a>
+  <a href="./guide/shrinking-and-replay/">
+    <strong>縮小・再現・回帰テスト</strong>
+    <small>自動縮小の仕組みと予算、停止理由の読み分け、seed による replay、JSON への保存と regression</small>
+  </a>
+  <a href="./reference/api/">
+    <strong>API リファレンス</strong>
+    <small>公開されている全 5 型と全 38 関数のシグネチャ、引数制約、エラー条件、エフェクト一覧</small>
+  </a>
+</div>
+
+## 関連するガイド
+
+- [Shiki のガイド](https://ks250206.github.io/shiki-lang/)：Shiki 言語の文法、テストランナー（`@test` / `std.test`）、乱数・ファイル標準ライブラリ
+- [Keiko](https://ks250206.github.io/keiko/)：Shiki で操作と期待値を記述するブラウザ E2E テストライブラリ
+- [Kensa](https://ks250206.github.io/kensa/)：JSON とフォームを同じ規則で検証する入力バリデーションライブラリ
+- [Michi](https://ks250206.github.io/michi/)：HTTP ルーティングとサーバー処理（`examples/routes` のようにパス照合の性質検証と好相性）
