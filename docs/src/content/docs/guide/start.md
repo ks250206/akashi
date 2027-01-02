@@ -10,7 +10,7 @@ description: Akashi をプロジェクトに追加し、最初のプロパティ
 - **決定的な再現と回帰固定**：`seed` と生成器の版名から元の反例を復元（`replay`）でき、縮小後の具体値を JSON ファイルに保存して回帰テスト（`save` / `load` / `regression`）に組み込めます。
 
 :::note
-Akashi（v0.2.0、Edition 2026）は [Shiki 0.14.0](https://github.com/ks250206/shiki-lang/releases/tag/v0.14.0) の Linux 環境（Interpreter / Native）で動作確認されています。テストの成功は指定した入力集合についての結果であり、数学的な定理証明とは区別されます。
+Akashi（v0.2.0、Edition 2026）は [Shiki 0.15.2](https://github.com/ks250206/shiki-lang/releases/tag/v0.15.2) の Linux 環境（Interpreter / Native）で動作確認されています。テストの成功は指定した入力集合についての結果であり、数学的な定理証明とは区別されます。
 :::
 
 ## インストールと `shiki.toml` の設定
